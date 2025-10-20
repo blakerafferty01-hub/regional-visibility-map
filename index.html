@@ -1,0 +1,1015 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>NDDOT Visibility Map</title>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+
+    <style>
+        #map { 
+            height: 75vh;
+            border-radius: 1rem;
+        }
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .visibility-marker {
+            border-radius: 50%;
+            border: 2px solid white;
+            box-shadow: 0 0 10px rgba(0,0,0,0.5);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            font-weight: bold;
+            font-size: 12px;
+            transition: box-shadow 0.3s ease;
+        }
+        .trend-marker {
+            font-size: 40px;
+            text-shadow: 0 0 8px black;
+        }
+        .fast-visibility-marker {
+            border-radius: 50%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            font-weight: bold;
+            font-size: 14px; /* Larger font */
+        }
+
+        .visibility-marker.alert-active {
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(168, 85, 247, 0.8);
+            }
+            70% {
+                transform: scale(1);
+                box-shadow: 0 0 0 12px rgba(168, 85, 247, 0);
+            }
+            100% {
+                transform: scale(0.95);
+                box-shadow: 0 0 0 0 rgba(168, 85, 247, 0);
+            }
+        }
+        .leaflet-tooltip {
+            background-color: rgba(31, 41, 55, 0.9);
+            border: 1px solid #4b5563;
+            color: #d1d5db;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+            border-radius: 0.5rem;
+            padding: 1rem;
+            backdrop-filter: blur(5px);
+        }
+        .leaflet-tooltip-content img {
+            border-radius: 0.25rem;
+            width: 100%;
+            max-width: 350px; 
+            height: auto;
+        }
+        .leaflet-tooltip-content a {
+            color: #60a5fa;
+            text-decoration: none;
+        }
+        .leaflet-tooltip-content a:hover {
+            text-decoration: underline;
+        }
+        .leaflet-control-layers {
+            background: rgba(31, 41, 55, 0.8);
+            border-radius: 0.5rem;
+            border: 1px solid #4b5563;
+            backdrop-filter: blur(5px);
+        }
+        .leaflet-control-layers-base label, .leaflet-control-layers-overlays label {
+            color: #d1d5db;
+        }
+        #time-slider {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 100%;
+            height: 8px;
+            background: #4b5563;
+            border-radius: 5px;
+            outline: none;
+            opacity: 0.7;
+            transition: opacity .2s;
+        }
+        #time-slider:hover {
+            opacity: 1;
+        }
+        #time-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            width: 20px;
+            height: 20px;
+            background: #60a5fa;
+            cursor: pointer;
+            border-radius: 50%;
+        }
+        #time-slider::-moz-range-thumb {
+            width: 20px;
+            height: 20px;
+            background: #60a5fa;
+            cursor: pointer;
+            border-radius: 50%;
+        }
+        .leaflet-popup-content-wrapper {
+            background: rgba(31, 41, 55, 0.9) !important;
+            color: #d1d5db !important;
+            border-radius: 0.5rem !important;
+            backdrop-filter: blur(5px);
+        }
+        .leaflet-popup-content {
+            margin: 1rem !important;
+        }
+        .leaflet-popup-tip {
+            background: rgba(31, 41, 55, 0.9) !important;
+        }
+        .leaflet-popup-close-button {
+            color: #d1d5db !important;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200 flex flex-col items-center min-h-screen p-4">
+
+    <div class="w-full max-w-6xl bg-gray-800 rounded-2xl shadow-lg p-6 md:p-8">
+        <div class="text-center mb-6">
+            <h1 class="text-3xl md:text-4xl font-bold text-white">Live Regional Visibility Map</h1>
+            <p id="last-updated" class="text-gray-400 mt-2">Loading data...</p>
+        </div>
+        
+        <div id="map"></div>
+    </div>
+
+    <div id="animation-controls" class="w-full max-w-6xl my-4 p-4 bg-gray-800 rounded-2xl shadow-lg hidden">
+        <div class="flex items-center gap-4">
+            <button id="play-pause-btn" class="bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg">Play</button>
+            <div class="flex-grow">
+                <input type="range" id="time-slider" class="w-full" min="0" max="0" value="0">
+            </div>
+            <div class="flex items-center gap-3 text-sm text-gray-300">
+                <span class="font-bold">Speed:</span>
+                <label class="cursor-pointer"><input type="radio" name="speed" value="400" class="mr-1">Slow</label>
+                <label class="cursor-pointer"><input type="radio" name="speed" value="200" class="mr-1" checked>Normal</label>
+                <label class="cursor-pointer"><input type="radio" name="speed" value="100" class="mr-1">Fast</label>
+            </div>
+        </div>
+        <p id="timestamp-label" class="text-center text-gray-300 mt-2 font-mono">--:--</p>
+    </div>
+
+    <footer class="text-center mt-8 text-gray-500">
+        <p>Webcam Visibility estimates are automatically calculated by Google AI via ABDOT, MBDOT, MNDOT, MTDOT, NDAWN, NDDOT, SDDOT, SKDOT and WYDOT.</p>
+        <p>Watches, Warnings, Advisories and Special Weather Statements provided by NOAA's National Weather Service.</p>
+        <p>Observed visibility measurements are from METAR, RAWS, and RWIS sites.</p>
+        <p>Weather radar data from Iowa Environmental Mesonet.</p>
+    </footer>
+
+    <div id="alert-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-[1000]">
+        <div class="bg-gray-800 border border-purple-500 rounded-lg shadow-2xl p-6 w-full max-w-md text-center">
+            <h2 class="text-2xl font-bold text-white mb-2">Low Visibility Alert</h2>
+            <p class="text-gray-300 mb-4">
+                There are currently <span id="alert-site-count" class="font-bold text-purple-400">0</span> sites reporting visibility at or below 0.25 miles for 3 or more hours.
+            </p>
+            <button id="close-alert-modal" class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-6 rounded-lg">
+                OK
+            </button>
+        </div>
+    </div>
+
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+    <script>
+        const GOOGLE_SHEET_CAMERAS_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTbed73ea-zf84s19bxKMA4n2FN90QP0_BCxmRIIJT6UM0h3vken9XK6zmVDf2RLP0ZPDItkcGhAjy1/pub?gid=1684762134&single=true&output=csv';
+        const GOOGLE_SHEET_METAR_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTbed73ea-zf84s19bxKMA4n2FN90QP0_BCxmRIIJT6UM0h3vken9XK6zmVDf2RLP0ZPDItkcGhAjy1/pub?gid=740032506&single=true&output=csv';
+        const US_COUNTIES_URL = 'https://raw.githubusercontent.com/plotly/datasets/master/geojson-counties-fips.json';
+        const NWS_ALERTS_URL = 'https://api.weather.gov/alerts/active';
+
+        let chartInstances = {};
+        let isDragging = false;
+        
+        let animationData = {};
+        let timeSteps = [];
+        let currentIndex = 0;
+        let isPlaying = false;
+        let fullHistoryData = {};
+        let animationSpeed = 200;
+        
+        let animationFrameId = null;
+        let lastFrameTime = 0;
+        
+        let lastDataUpdateTime = 0;
+        let dataUpdateTimeoutId = null;
+        const DATA_REFRESH_INTERVAL = 300000;
+        
+        const cameraAnimationLayer = L.layerGroup();
+        const metarAnimationLayer = L.layerGroup();
+        const fastCameraLayer = L.layerGroup();
+        const fastMetarLayer = L.layerGroup();
+        const staticTrendLayer = L.layerGroup(); 
+        const radarLayerGroup = L.layerGroup();
+        const nwsAlertsLayer = L.layerGroup();
+        const lowVisibilityAlertLayer = L.layerGroup(); 
+        let countyFeaturesMap = new Map(); 
+
+        let markerCache = {};
+        let trendMarkerCache = {};
+
+        let sliderCamLayerVisible = false;
+        let sliderMetarLayerVisible = false;
+        let sliderAlertLayerVisible = false;
+
+        document.addEventListener('DOMContentLoaded', async () => {
+            const map = L.map('map').setView([47.5, -98.8], 7);
+
+            let wasCameraLayerVisible = true;
+            let wasMetarLayerVisible = true;
+            let wasAlertLayerVisible = true;
+
+            map.on('dragstart', () => {
+                isDragging = true;
+                wasCameraLayerVisible = map.hasLayer(cameraAnimationLayer);
+                wasMetarLayerVisible = map.hasLayer(metarAnimationLayer);
+                wasAlertLayerVisible = map.hasLayer(lowVisibilityAlertLayer);
+                map.removeLayer(cameraAnimationLayer);
+                map.removeLayer(metarAnimationLayer);
+                map.removeLayer(lowVisibilityAlertLayer);
+            });
+
+            map.on('dragend', () => {
+                if (wasCameraLayerVisible) map.addLayer(cameraAnimationLayer);
+                if (wasMetarLayerVisible) map.addLayer(metarAnimationLayer);
+                if (wasAlertLayerVisible) map.addLayer(lowVisibilityAlertLayer);
+                setTimeout(() => { isDragging = false; }, 50);
+            });
+
+            map.on('zoomstart', () => {
+                wasCameraLayerVisible = map.hasLayer(cameraAnimationLayer);
+                wasMetarLayerVisible = map.hasLayer(metarAnimationLayer);
+                wasAlertLayerVisible = map.hasLayer(lowVisibilityAlertLayer);
+                map.removeLayer(cameraAnimationLayer);
+                map.removeLayer(metarAnimationLayer);
+                map.removeLayer(lowVisibilityAlertLayer);
+            });
+
+            map.on('zoomend', () => {
+                if (wasCameraLayerVisible) map.addLayer(cameraAnimationLayer);
+                if (wasMetarLayerVisible) map.addLayer(metarAnimationLayer);
+                if (wasAlertLayerVisible) map.addLayer(lowVisibilityAlertLayer);
+            });
+            
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) {
+                    setTimeout(() => {
+                        for (const id in markerCache) {
+                            const cacheItem = markerCache[id];
+                            if (cacheItem && cacheItem.marker && cacheItem.marker.isTooltipOpen()) {
+                                cacheItem.marker.closeTooltip();
+                            }
+                        }
+                    }, 100);
+
+                    if (Date.now() - lastDataUpdateTime > DATA_REFRESH_INTERVAL) {
+                        console.log("Tab is visible and data is stale. Forcing refresh.");
+                        updateAllData();
+                    }
+                }
+            });
+
+            document.getElementById('close-alert-modal').addEventListener('click', () => {
+                document.getElementById('alert-modal').classList.add('hidden');
+            });
+
+            const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap' });
+            const darkLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { attribution: '&copy; CARTO' });
+            const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { attribution: '&copy; Esri' });
+            
+            streetLayer.addTo(map); 
+            cameraAnimationLayer.addTo(map);
+            metarAnimationLayer.addTo(map);
+            lowVisibilityAlertLayer.addTo(map);
+            
+            const countyLayer = L.geoJson(null, { style: { color: "black", weight: 1, opacity: 0.5, fillOpacity: 0.0 } });
+            
+            try {
+                const response = await fetch(US_COUNTIES_URL);
+                const countyData = await response.json();
+                countyData.features.forEach(feature => {
+                    const fips = String(feature.id || feature.properties.FIPS).padStart(5, "0");
+                    countyFeaturesMap.set(fips, feature);
+                });
+                countyLayer.addData(countyData);
+            } catch (error) {
+                console.error('CRITICAL: Could not load county boundary data.', error);
+            }
+
+            const latestRadarLayer = L.tileLayer('https://mesonet.agron.iastate.edu/cache/tile.py/1.0.0/nexrad-n0q-900913/{z}/{x}/{y}.png', { opacity: 0.6, attribution: '&copy; Iowa Environmental Mesonet' });
+            radarLayerGroup.addLayer(latestRadarLayer);
+            const baseMaps = { "Street": streetLayer, "Dark": darkLayer, "Satellite": satelliteLayer };
+            const overlayMaps = {
+                "Low Visibility Alerts": lowVisibilityAlertLayer,
+                "NWS Alerts": nwsAlertsLayer,
+                "Weather Radar": radarLayerGroup,
+                "Camera Visibility": cameraAnimationLayer,
+                "Observed Visibility": metarAnimationLayer,
+                "Visibility Trend": staticTrendLayer,
+                "County Lines": countyLayer
+            };
+            L.control.layers(baseMaps, overlayMaps).addTo(map);
+            map.on('baselayerchange', (e) => countyLayer.setStyle({ color: (e.name === 'Street' ? "black" : "white") }));
+            
+            const playPauseBtn = document.getElementById('play-pause-btn');
+            const timeSlider = document.getElementById('time-slider');
+            playPauseBtn.addEventListener('click', togglePlayback);
+
+            let isDraggingSlider = false;
+
+            timeSlider.addEventListener('mousedown', () => {
+                isDraggingSlider = true;
+                sliderCamLayerVisible = map.hasLayer(cameraAnimationLayer);
+                sliderMetarLayerVisible = map.hasLayer(metarAnimationLayer);
+                sliderAlertLayerVisible = map.hasLayer(lowVisibilityAlertLayer);
+
+                if (sliderCamLayerVisible) map.removeLayer(cameraAnimationLayer);
+                if (sliderMetarLayerVisible) map.removeLayer(metarAnimationLayer);
+                if (sliderAlertLayerVisible) map.removeLayer(lowVisibilityAlertLayer);
+                
+                map.addLayer(fastCameraLayer);
+                map.addLayer(fastMetarLayer);
+            });
+
+            timeSlider.addEventListener('mouseup', () => {
+                isDraggingSlider = false;
+                map.removeLayer(fastCameraLayer);
+                map.removeLayer(fastMetarLayer);
+
+                if (sliderCamLayerVisible) map.addLayer(cameraAnimationLayer);
+                if (sliderMetarLayerVisible) map.addLayer(metarAnimationLayer);
+                if (sliderAlertLayerVisible) map.addLayer(lowVisibilityAlertLayer);
+
+                updateMapForTimestep(currentIndex);
+            });
+
+            timeSlider.addEventListener('input', (e) => {
+                if (isPlaying) {
+                    togglePlayback();
+                }
+                currentIndex = parseInt(e.target.value, 10);
+                
+                if (isDraggingSlider) {
+                    updateFastMarkers(currentIndex);
+                } else {
+                    updateMapForTimestep(currentIndex);
+                }
+            });
+
+            document.querySelectorAll('input[name="speed"]').forEach(radio => {
+                radio.addEventListener('change', (e) => {
+                    animationSpeed = parseInt(e.target.value, 10);
+                });
+            });
+
+            async function updateAllData() {
+                console.log("Fetching latest data...");
+                if (dataUpdateTimeoutId) clearTimeout(dataUpdateTimeoutId);
+
+                await initializeAnimation();
+                await fetchNwsAlerts();
+
+                lastDataUpdateTime = Date.now();
+                console.log("Data fetch complete. Scheduling next update.");
+                dataUpdateTimeoutId = setTimeout(updateAllData, DATA_REFRESH_INTERVAL);
+            }
+            updateAllData();
+        });
+        
+        function calculateVisibilityTrend(sortedHistory) {
+            if (!sortedHistory || sortedHistory.length < 2) return { text: 'Holding Steady', icon: '—', color: '#9ca3af' };
+            const getVisNumber = (visText) => typeof visText === 'string' ? (visText.startsWith('<') ? 0.2 : parseFloat(visText)) : NaN;
+            const now = new Date();
+            const checkTime = new Date(now.getTime() - 120 * 60 * 1000);
+            const recentReadings = sortedHistory.map(p => ({ time: p.timestamp, vis: getVisNumber(p.vis) })).filter(d => d.time instanceof Date && !isNaN(d.vis) && d.time >= checkTime);
+            if (recentReadings.length < 2) return { text: 'Holding Steady', icon: '—', color: '#9ca3af' };
+            const visibilityChange = recentReadings[recentReadings.length - 1].vis - recentReadings[0].vis;
+            if (visibilityChange > 2) return { text: 'Rising Rapidly', icon: '⬆', color: '#22c55e' };
+            if (visibilityChange > 0.5) return { text: 'Rising', icon: '↗', color: '#84cc16' };
+            if (visibilityChange < -2) return { text: 'Falling Rapidly', icon: '⬇', color: '#ef4444' };
+            if (visibilityChange < -0.5) return { text: 'Falling', icon: '↘', color: '#f97316' };
+            return { text: 'Holding Steady', icon: '—', color: '#9ca3af' };
+        }
+
+        // MODIFIED: This function is completely refactored to handle creating, updating, and removing markers and tooltips.
+        async function initializeAnimation() {
+            const lastUpdatedElement = document.getElementById('last-updated');
+            try {
+                document.getElementById('alert-modal').classList.add('hidden');
+
+                const [cameraRows, metarRows] = await Promise.all([
+                    parseCsvFromUrl(GOOGLE_SHEET_CAMERAS_URL),
+                    parseCsvFromUrl(GOOGLE_SHEET_METAR_URL)
+                ]);
+
+                const FETCH_START_TIME = new Date(Date.now() - 13 * 60 * 60 * 1000);
+                const ANIMATION_START_TIME = new Date(Date.now() - 12 * 60 * 60 * 1000);
+                const allDataPoints = [];
+                let latestOverallTimestamp = null;
+                const processRow = (row, type) => {
+                    if (!row) return;
+                    const isCamera = type === 'camera';
+                    const timestamp = new Date(isCamera ? row['Last Updated'] : row.Timestamp);
+                    const id = isCamera ? row.Location : row.Station_ID;
+                    if (!id || !timestamp || isNaN(timestamp.getTime()) || timestamp < FETCH_START_TIME) return;
+                    if (!latestOverallTimestamp || timestamp > latestOverallTimestamp) latestOverallTimestamp = timestamp;
+                    const visRaw = isCamera ? row['Visibility (SM)'] : (row.Visibility ? row.Visibility.split(' ')[0] : 'N/A');
+                    const weatherText = isCamera ? row.Condition : row.Condition;
+                    const point = { id, type, lat: parseFloat(isCamera ? row.Latitude : row.Latitude), lon: parseFloat(isCamera ? row.Longitude : row.Longitude), timestamp, vis: visRaw, imageUrl: isCamera ? row['Camera Url'] : null, driveFileUrl: isCamera ? row['Drive File URL'] : null, fullMetar: isCamera ? null : row, weather: weatherText };
+                    allDataPoints.push(point);
+                };
+                cameraRows.forEach(row => processRow(row, 'camera'));
+                metarRows.forEach(row => processRow(row, 'metar'));
+
+                if (latestOverallTimestamp) {
+                    lastUpdatedElement.textContent = `Displaying Data From Last 12 Hours (Latest: ${latestOverallTimestamp.toLocaleString()})`;
+                } else {
+                    lastUpdatedElement.textContent = 'No recent data available. Check data sources.';
+                    return;
+                }
+                
+                fullHistoryData = {};
+                allDataPoints.forEach(point => {
+                    if (isNaN(point.lat) || isNaN(point.lon)) return;
+                    if (!fullHistoryData[point.id]) fullHistoryData[point.id] = [];
+                    fullHistoryData[point.id].push(point);
+                });
+                Object.values(fullHistoryData).forEach(history => history.sort((a, b) => a.timestamp - b.timestamp));
+                
+                const initialLastState = {};
+                const preAnimationPoints = allDataPoints.filter(p => p.timestamp < ANIMATION_START_TIME);
+                for (const point of preAnimationPoints) {
+                    if (!initialLastState[point.id] || point.timestamp > initialLastState[point.id].timestamp) {
+                        initialLastState[point.id] = point;
+                    }
+                }
+                const animationPoints = allDataPoints.filter(p => p.timestamp >= ANIMATION_START_TIME);
+                const timeBinMinutes = 5;
+                const startTime = ANIMATION_START_TIME.getTime();
+                const endTime = new Date().getTime();
+                timeSteps = [];
+                animationData = {};
+                for (let t = startTime; t <= endTime; t += timeBinMinutes * 60 * 1000) {
+                    const binTime = new Date(t);
+                    timeSteps.push(binTime);
+                    animationData[binTime.toISOString()] = {};
+                }
+                animationPoints.forEach(point => {
+                    if (isNaN(point.lat) || isNaN(point.lon)) return;
+                    const binIndex = Math.floor((point.timestamp.getTime() - startTime) / (timeBinMinutes * 60 * 1000));
+                    if (binIndex >= 0 && binIndex < timeSteps.length) {
+                        const binKey = timeSteps[binIndex].toISOString();
+                        if (!animationData[binKey][point.id] || point.timestamp > animationData[binKey][point.id].timestamp) {
+                            animationData[binKey][point.id] = point;
+                        }
+                    }
+                });
+                let lastState = { ...initialLastState };
+                for (const binTime of timeSteps) {
+                    const binKey = binTime.toISOString();
+                    Object.assign(lastState, animationData[binKey]);
+                    animationData[binKey] = { ...lastState };
+                }
+                
+                const allCurrentSiteIds = new Set(Object.keys(fullHistoryData));
+                const cachedSiteIds = new Set(Object.keys(markerCache));
+
+                // Step 1: Remove stale markers from the cache and map
+                for (const id of cachedSiteIds) {
+                    if (!allCurrentSiteIds.has(id)) {
+                        const cacheItem = markerCache[id];
+                        const trendItem = trendMarkerCache[id];
+                        if (cacheItem) {
+                            if (cacheItem.marker) cacheItem.marker.remove();
+                            if (cacheItem.fastMarker) cacheItem.fastMarker.remove();
+                        }
+                        if (trendItem) trendItem.remove();
+                        delete markerCache[id];
+                        delete trendMarkerCache[id];
+                    }
+                }
+
+                // Step 2: Iterate through all current sites to add new ones or update existing ones
+                for (const id of allCurrentSiteIds) {
+                    const siteHistory = fullHistoryData[id];
+                    if (siteHistory.length === 0) continue;
+                    
+                    const latestPoint = siteHistory[siteHistory.length - 1];
+                    if (isNaN(latestPoint.lat) || isNaN(latestPoint.lon)) continue;
+
+                    const canvasId = `chart-${latestPoint.type}-${id.replace(/[^a-zA-Z0-9]/g, '-')}`;
+                    
+                    const visNumberCam = parseFloat(latestPoint.vis);
+                    const cameraVisText = !isNaN(visNumberCam) ? `${latestPoint.vis} SM` : (String(latestPoint.vis).startsWith('<') ? `${latestPoint.vis} SM` : 'NA');
+
+                    let metarVisText = 'NA';
+                    if (latestPoint.fullMetar && latestPoint.fullMetar.Visibility) {
+                        const visStringMetar = latestPoint.fullMetar.Visibility;
+                        const visNumberMetar = parseFloat(visStringMetar);
+                        if (!isNaN(visNumberMetar) || visStringMetar.trim().startsWith('<')) {
+                            metarVisText = visStringMetar;
+                        }
+                    }
+
+                    const tooltipContent = latestPoint.type === 'camera' 
+                        ? `<div style="width: 550px; display: flex; gap: 1rem;"><div style="flex: 1;"><b>${id}</b><br><small><i>Visibility Calculated at: ${latestPoint.timestamp.toLocaleString()}</i></small><br>Current Visibility: ${cameraVisText}<a href="${latestPoint.imageUrl}" target="_blank"><img src="${latestPoint.imageUrl || ''}" alt="Live view of ${id}" style="margin-top: 4px;"></a></div><div style="flex: 1; height: 200px;"><canvas id="${canvasId}"></canvas></div></div>` 
+                        : `<div style="width: 550px; display: flex; gap: 1rem;"><div style="flex: 1;"><b>${latestPoint.fullMetar.Station_Name} (${id})</b><br>--------------------<br><b>Weather:</b> ${latestPoint.fullMetar.Weather}<br><b>Visibility:</b> ${metarVisText}<br><b>Wind:</b> ${latestPoint.fullMetar.Wind}<br><b>Temperature:</b> ${convertAndFormatTemp(latestPoint.fullMetar.Temperature)}<br><b>Dewpoint:</b> ${convertAndFormatTemp(latestPoint.fullMetar.Dewpoint)}<br><b>Pressure:</b> ${latestPoint.fullMetar.Pressure}<br><small><i>Observed: ${latestPoint.fullMetar.Timestamp}</i></small></div><div style="flex: 1; height: 200px;"><canvas id="${canvasId}"></canvas></div></div>`;
+
+                    if (!cachedSiteIds.has(id)) {
+                        // This is a NEW site, so create all its markers and tooltips
+                        const mainMarker = L.marker([latestPoint.lat, latestPoint.lon], {
+                            icon: L.divIcon({ className: 'custom-div-icon', html: '' }),
+                            opacity: 0
+                        });
+
+                        mainMarker.bindTooltip(tooltipContent, { maxWidth: 600, opacity: 1, sticky: false, direction: 'right', offset: [15, 0] });
+                        
+                        mainMarker.on('tooltipopen', function (e) {
+                            if (isPlaying || isDragging) { this.closeTooltip(); return; }
+                            const freshSiteHistory = fullHistoryData[id]; 
+                            if (!freshSiteHistory) return;
+                            const freshTrend = calculateVisibilityTrend(freshSiteHistory);
+                            const tooltip = e.tooltip;
+                            const map = this._map;
+                            const point = map.latLngToContainerPoint(this.getLatLng());
+                            const newDirection = point.x > map.getSize().x / 2 ? 'left' : 'right';
+                            const newOffset = newDirection === 'left' ? [-15, 0] : [15, 0];
+                            if (tooltip.options.direction !== newDirection) {
+                                tooltip.options.direction = newDirection;
+                                tooltip.options.offset = newOffset;
+                                tooltip._updatePosition();
+                            }
+                            setTimeout(() => renderTrendChart(canvasId, freshSiteHistory, freshTrend), 50);
+                        });
+
+                        const clickUrl = (latestPoint.type === 'camera' && latestPoint.imageUrl) ? latestPoint.imageUrl : (latestPoint.type === 'metar' && latestPoint.fullMetar) ? (latestPoint.fullMetar.URL || latestPoint.fullMetar.url || latestPoint.fullMetar.Url) : null;
+                        if (clickUrl) { mainMarker.on('click', (e) => { L.DomEvent.stop(e); window.open(clickUrl, '_blank'); }); }
+                        
+                        const fastMarker = L.marker([latestPoint.lat, latestPoint.lon], {
+                            icon: L.divIcon({ className: 'fast-visibility-marker', html: '', iconSize: [32, 32], iconAnchor: [16, 16] }),
+                            opacity: 0
+                        });
+                        if (latestPoint.type === 'camera') { fastMarker.addTo(fastCameraLayer); } else { fastMarker.addTo(fastMetarLayer); }
+
+                        const trendMarker = L.marker([latestPoint.lat, latestPoint.lon], {
+                            icon: L.divIcon({ className: 'custom-div-icon', html: '' }),
+                            opacity: 0
+                        }).addTo(staticTrendLayer);
+
+                        markerCache[id] = { 
+                            marker: mainMarker, 
+                            fastMarker: fastMarker, 
+                            type: latestPoint.type, 
+                            layer: (latestPoint.type === 'camera') ? cameraAnimationLayer : metarAnimationLayer,
+                            isAlerting: false
+                        };
+                        trendMarkerCache[id] = trendMarker;
+
+                    } else {
+                        // This is an EXISTING site, so just update its tooltip content
+                        markerCache[id].marker.setTooltipContent(tooltipContent);
+                    }
+                }
+
+                const sitesInAlert = updateLowVisibilityAlerts(); 
+
+                if (sitesInAlert.size > 0) {
+                    document.getElementById('alert-site-count').textContent = sitesInAlert.size;
+                    document.getElementById('alert-modal').classList.remove('hidden');
+                }
+
+                const timeSlider = document.getElementById('time-slider');
+                timeSlider.max = timeSteps.length > 0 ? timeSteps.length - 1 : 0;
+
+                if (currentIndex >= timeSteps.length) {
+                    currentIndex = timeSteps.length > 0 ? timeSteps.length - 1 : 0;
+                }
+                
+                if (!isPlaying) {
+                     currentIndex = timeSteps.length > 0 ? timeSteps.length - 1 : 0;
+                }
+                timeSlider.value = currentIndex;
+                
+                document.getElementById('animation-controls').classList.remove('hidden');
+                updateMapForTimestep(currentIndex);
+
+            } catch (error) {
+                console.error('Error initializing animation:', error);
+                lastUpdatedElement.textContent = 'Failed to load historical data. Ensure you are running this from a web server.';
+            }
+        }
+        
+        function updateLowVisibilityAlerts() {
+            const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
+            const MAX_GAP_MS = 60 * 60 * 1000;
+            const getVisNumber = (visText) => typeof visText === 'string' ? (visText.startsWith('<') ? 0.2 : parseFloat(visText)) : NaN;
+        
+            const sitesInAlert = new Set();
+        
+            for (const id in fullHistoryData) {
+                const siteHistory = fullHistoryData[id];
+                if (!siteHistory || siteHistory.length < 1) continue;
+        
+                const latestPoint = siteHistory[siteHistory.length - 1];
+                const latestVisNumber = getVisNumber(latestPoint.vis);
+        
+                if (isNaN(latestVisNumber)) {
+                    continue;
+                }
+        
+                if (latestVisNumber > 0.25) continue;
+        
+                let startTime = latestPoint.timestamp;
+                for (let i = siteHistory.length - 2; i >= 0; i--) {
+                    const point = siteHistory[i];
+                    const pointAfter = siteHistory[i + 1];
+                    const timeGap = pointAfter.timestamp.getTime() - point.timestamp.getTime();
+                    const visNumber = getVisNumber(point.vis);
+        
+                    if (isNaN(visNumber) || visNumber > 0.25 || timeGap >= MAX_GAP_MS) {
+                        break;
+                    }
+                    startTime = point.timestamp;
+                }
+        
+                const duration = latestPoint.timestamp.getTime() - startTime.getTime();
+                if (duration >= THREE_HOURS_MS) {
+                    sitesInAlert.add(id);
+                }
+            }
+            
+            for (const id in markerCache) {
+                if(markerCache[id]) {
+                    markerCache[id].isAlerting = sitesInAlert.has(id);
+                }
+            }
+        
+            for (const id in markerCache) {
+                const cacheItem = markerCache[id];
+                if (!cacheItem || !cacheItem.marker) continue;
+        
+                const shouldBeAlerting = sitesInAlert.has(id);
+                const isCurrentlyInAlertLayer = lowVisibilityAlertLayer.hasLayer(cacheItem.marker);
+        
+                if (shouldBeAlerting) {
+                    if (!isCurrentlyInAlertLayer) {
+                        if (cacheItem.layer.hasLayer(cacheItem.marker)) {
+                            cacheItem.layer.removeLayer(cacheItem.marker);
+                        }
+                        lowVisibilityAlertLayer.addLayer(cacheItem.marker);
+                    }
+                } else { 
+                    if (isCurrentlyInAlertLayer) {
+                        lowVisibilityAlertLayer.removeLayer(cacheItem.marker);
+                        cacheItem.layer.addLayer(cacheItem.marker);
+                    } else if (!cacheItem.layer.hasLayer(cacheItem.marker)) {
+                        cacheItem.layer.addLayer(cacheItem.marker);
+                    }
+                }
+            }
+            return sitesInAlert;
+        }
+
+        async function fetchNwsAlerts() {
+             nwsAlertsLayer.clearLayers();
+             if (countyFeaturesMap.size === 0) return;
+             try {
+                 const response = await fetch(NWS_ALERTS_URL, { headers: { 'User-Agent': '(VARS, weather@vars.com)' } });
+                 if (!response.ok) throw new Error(`NWS API request failed: ${response.statusText}`);
+                 const data = await response.json();
+                 const getHazardStyle = (event) => {
+                     const e = event.toLowerCase();
+                     if (e.includes('tornado warning')) return { color: '#FF0000', icon: '🌪️' }; if (e.includes('tornado watch')) return { color: '#FFD700', icon: '👀' }; if (e.includes('severe thunderstorm warning')) return { color: '#FFA500', icon: '⛈️' }; if (e.includes('severe thunderstorm watch')) return { color: '#FAFAD2', icon: '👀' }; if (e.includes('blizzard warning')) return { color: '#E4717A', icon: '🌨️' }; if (e.includes('winter storm warning')) return { color: '#FF69B4', icon: '❄️' }; if (e.includes('ice storm warning')) return { color: '#8A2BE2', icon: '⛸️' }; if (e.includes('winter storm watch')) return { color: '#C71585', icon: '👀' }; if (e.includes('winter weather advisory')) return { color: '#87CEEB', icon: '🌨️' }; if (e.includes('flash flood warning')) return { color: '#008000', icon: '🌊' }; if (e.includes('flood warning')) return { color: '#228B22', icon: '💧' }; if (e.includes('flood advisory')) return { color: '#90EE90', icon: '💧' }; if (e.includes('flood watch')) return { color: '#3CB371', icon: '👀' }; if (e.includes('high wind warning')) return { color: '#A0522D', icon: '💨' }; if (e.includes('high wind watch')) return { color: '#DEB887', icon: '👀' }; if (e.includes('wind advisory')) return { color: '#D2B48C', icon: '🍃' }; if (e.includes('extreme cold warning') || e.includes('wind chill warning')) return { color: '#00008B', icon: '🥶' }; if (e.includes('extreme cold watch')) return { color: '#191970', icon: '👀' }; if (e.includes('freeze warning')) return { color: '#4169E1', icon: '🧊' }; if (e.includes('frost advisory')) return { color: '#ADD8E6', icon: '🧊' }; if (e.includes('wind chill advisory') || e.includes('cold advisory')) return { color: '#4682B4', icon: '⛷️' }; if (e.includes('red flag warning')) return { color: '#DC143C', icon: '🔥' }; if (e.includes('fire weather watch')) return { color: '#FF4500', icon: '👀' }; if (e.includes('dense fog advisory')) return { color: '#808080', icon: '🌁' }; if (e.includes('special weather statement')) return { color: '#60A5FA', icon: 'ℹ️' }; if (e.includes('air quality alert')) return { color: '#BEB7A4', icon: '😷' }; if (e.includes('warning')) return { color: '#DC143C', icon: '🟥' }; if (e.includes('watch')) return { color: '#F59E0B', icon: '👀' }; if (e.includes('advisory')) return { color: '#FDDA74', icon: '⚠️' }; return { color: '#A9A9A9', icon: '⚠️' };
+                 };
+                 const addMarkerToLayer = (layer, headline, description, hazard) => {
+                     try {
+                         const center = layer.getBounds().getCenter();
+                         const iconDiv = L.divIcon({ className: 'custom-div-icon', html: `<div style="background-color: ${hazard.color}; color: white; border-radius: 50%; width: 24px; height: 24px; display: flex; justify-content: center; align-items: center; font-size: 16px; font-weight: bold; border: 1px solid white; box-shadow: 0 0 5px black;">${hazard.icon}</div>`, iconSize: [24, 24], iconAnchor: [12, 12] });
+                         L.marker(center, { icon: iconDiv }).bindPopup(`<b style="color: ${hazard.color};">${headline}</b><hr class="my-2 border-gray-600"><p>${description}</p>`).addTo(nwsAlertsLayer);
+                     } catch (e) { console.error("Could not create marker for alert:", headline, e); }
+                 };
+                 data.features.forEach(alert => {
+                     if (!alert.properties || !alert.properties.event) return;
+                     const hazard = getHazardStyle(alert.properties.event);
+                     const style = { color: hazard.color, weight: 2, opacity: 0.9, fillColor: hazard.color, fillOpacity: 0.4 };
+                     if (alert.geometry && alert.geometry.type === 'Polygon') {
+                         addMarkerToLayer(L.geoJson(alert, { style }).addTo(nwsAlertsLayer), alert.properties.headline, alert.properties.description, hazard);
+                     } else if (alert.properties.geocode && Array.isArray(alert.properties.geocode.SAME)) {
+                         const fipsCodes = alert.properties.geocode.SAME.map(same => same.substring(1).padStart(5, "0"));
+                         const affectedCounties = fipsCodes.map(fips => countyFeaturesMap.get(fips)).filter(Boolean);
+                         if (affectedCounties.length > 0) {
+                             addMarkerToLayer(L.geoJson({ type: 'FeatureCollection', features: affectedCounties }, { style }).addTo(nwsAlertsLayer), alert.properties.headline, alert.properties.description, hazard);
+                         }
+                     }
+                 });
+             } catch (error) {
+                 console.error('Error fetching NWS alerts:', error);
+             }
+        }
+        
+        function updateMapForTimestep(index) {
+            if (timeSteps.length === 0) return;
+            const timestamp = timeSteps[index];
+            if (!timestamp) return;
+
+            document.getElementById('timestamp-label').textContent = timestamp.toLocaleString();
+            const dataForStep = animationData[timestamp.toISOString()];
+
+            for (const id in markerCache) {
+                const cacheItem = markerCache[id];
+                const point = dataForStep[id];
+
+                if (point && (timestamp.getTime() - point.timestamp.getTime()) / (1000 * 60) <= 90) {
+                    
+                    const visibility = point.vis;
+                    const markerColor = getMarkerColor(visibility);
+                    const isNumeric = !isNaN(parseFloat(visibility));
+                    const markerText = isNumeric ? visibility : 'N/A';
+                    const shapeClass = cacheItem.type === 'camera' ? 'border-radius: 50%;' : 'border-radius: 0.25rem;';
+                    
+                    const isAlerting = lowVisibilityAlertLayer.hasLayer(cacheItem.marker);
+                    const alertClass = isAlerting ? ' alert-active' : '';
+                    
+                    const newHtml = `<div style='background-color:${markerColor}; ${shapeClass}' class='visibility-marker w-8 h-8${alertClass}'>${markerText}</div>`;
+                    
+                    cacheItem.marker.setIcon(L.divIcon({ className: 'custom-div-icon', html: newHtml, iconSize: [30, 30], iconAnchor: [15, 15] }));
+                    cacheItem.marker.setOpacity(1);
+
+                    const trendMarker = trendMarkerCache[id];
+                    if (!isPlaying && trendMarker) {
+                        const history = fullHistoryData[id] || [];
+                        const trend = calculateVisibilityTrend(history);
+                        const trendHtml = `<div class="trend-marker" style="color: ${trend.color};">${trend.icon}</div>`;
+                        trendMarker.setIcon(L.divIcon({ className: 'custom-div-icon', html: trendHtml, iconSize: [30, 30], iconAnchor: [15, 45] }));
+                        trendMarker.setOpacity(1);
+                    }
+
+                } else {
+                    cacheItem.marker.setOpacity(0);
+                    const trendMarker = trendMarkerCache[id];
+                    if (trendMarker) trendMarker.setOpacity(0);
+                }
+            }
+            if (isPlaying) {
+                Object.values(trendMarkerCache).forEach(m => m.setOpacity(0));
+            }
+        }
+
+        function updateFastMarkers(index) {
+            if (timeSteps.length === 0) return;
+            const timestamp = timeSteps[index];
+            if (!timestamp) return;
+
+            document.getElementById('timestamp-label').textContent = timestamp.toLocaleString();
+            const dataForStep = animationData[timestamp.toISOString()];
+
+            for (const id in markerCache) {
+                const cacheItem = markerCache[id];
+                const point = dataForStep[id];
+
+                let shouldBeVisible = false;
+                if (cacheItem.isAlerting) {
+                    if (sliderAlertLayerVisible) shouldBeVisible = true;
+                } else if (cacheItem.type === 'camera') {
+                    if (sliderCamLayerVisible) shouldBeVisible = true;
+                } else { // metar
+                    if (sliderMetarLayerVisible) shouldBeVisible = true;
+                }
+
+                if (shouldBeVisible && point && cacheItem.fastMarker && (timestamp.getTime() - point.timestamp.getTime()) / (1000 * 60) <= 90) {
+                    const vis = point.vis;
+                    const text = !isNaN(parseFloat(vis)) ? vis : 'N/A';
+                    const color = getMarkerColor(vis);
+                    const shapeClass = cacheItem.type === 'camera' ? 'border-radius: 50%;' : 'border-radius: 0.25rem;';
+                    const newHtml = `<div style="background-color:${color}; ${shapeClass}" class="fast-visibility-marker w-8 h-8">${text}</div>`;
+                    
+                    cacheItem.fastMarker.setIcon(L.divIcon({
+                        className: '',
+                        html: newHtml,
+                        iconSize: [32, 32],
+                        iconAnchor: [16, 16]
+                    }));
+                    cacheItem.fastMarker.setOpacity(1);
+
+                } else if (cacheItem.fastMarker) {
+                    cacheItem.fastMarker.setOpacity(0);
+                }
+            }
+        }
+
+        function animationLoop(timestamp) {
+            if (!isPlaying) return;
+
+            if (timestamp - lastFrameTime >= animationSpeed) {
+                playNextStep();
+                lastFrameTime = timestamp;
+            }
+
+            animationFrameId = requestAnimationFrame(animationLoop);
+        }
+
+        function togglePlayback() {
+            const playPauseBtn = document.getElementById('play-pause-btn');
+            isPlaying = !isPlaying;
+
+            if (isPlaying) {
+                for (const id in markerCache) {
+                    markerCache[id].marker.closeTooltip();
+                }
+
+                if (currentIndex >= timeSteps.length - 1) {
+                    currentIndex = 0;
+                }
+                playPauseBtn.textContent = 'Pause';
+                Object.values(trendMarkerCache).forEach(m => m.setOpacity(0));
+                
+                lastFrameTime = performance.now();
+                animationFrameId = requestAnimationFrame(animationLoop);
+            } else {
+                cancelAnimationFrame(animationFrameId);
+                playPauseBtn.textContent = 'Play';
+                updateMapForTimestep(currentIndex);
+            }
+        }
+
+        function playNextStep() {
+            currentIndex++;
+            if (currentIndex >= timeSteps.length) {
+                currentIndex = 0;
+            }
+            document.getElementById('time-slider').value = currentIndex;
+            updateMapForTimestep(currentIndex);
+        }
+
+        function getMarkerColor(visibility) { const v = parseFloat(String(visibility).replace('<', '')); return isNaN(v) ? '#6b7280' : v <= 0.25 ? '#a855f7' : v <= 2 ? '#ef4444' : v <= 3 ? '#f97316' : v <= 5 ? '#f59e0b' : '#22c55e'; }
+        
+        function convertAndFormatTemp(tempString) {
+            if (!tempString || typeof tempString !== 'string') return 'N/A';
+            const celsius = parseFloat(tempString);
+            if (isNaN(celsius)) return tempString;
+            const fahrenheit = Math.round((celsius * 9/5) + 32);
+            return `${fahrenheit}°F (${celsius}°C)`;
+        }
+
+        function throttle(func, limit) {
+            let inThrottle;
+            return function() {
+                const args = arguments;
+                const context = this;
+                if (!inThrottle) {
+                    func.apply(context, args);
+                    inThrottle = true;
+                    setTimeout(() => inThrottle = false, limit);
+                }
+            };
+        }
+
+        function renderTrendChart(canvasId, historyData, trend) {
+            const ctx = document.getElementById(canvasId);
+            if (!ctx || !historyData) return;
+        
+            if (chartInstances[canvasId]) {
+                chartInstances[canvasId].destroy();
+                delete chartInstances[canvasId];
+            }
+        
+            const getVisNumber = (visText) => typeof visText === 'string' ? (visText.startsWith('<') ? 0.2 : parseFloat(visText)) : NaN;
+            const chartData = historyData.map(d => ({ x: d.timestamp, y: getVisNumber(d.vis) })).filter(d => d.x instanceof Date && !isNaN(d.y));
+        
+            if (chartData.length === 0) {
+                return;
+            }
+        
+            const pointBackgroundColorCallback = (c) => {
+                if (c && c.raw && typeof c.raw.y !== 'undefined') {
+                    return getMarkerColor(String(c.raw.y));
+                }
+                return '#6b7280';
+            };
+        
+            const segmentColorCallback = (c) => {
+                if (c && c.p1 && c.p1.raw && typeof c.p1.raw.y !== 'undefined') {
+                    return getMarkerColor(String(c.p1.raw.y));
+                }
+                return '#6b7280';
+            };
+            
+            const segmentBackgroundColorCallback = (c) => {
+                 if (c && c.p1 && c.p1.raw && typeof c.p1.raw.y !== 'undefined') {
+                     return hexToRgba(getMarkerColor(String(c.p1.raw.y)));
+                 }
+                 return hexToRgba('#6b7280');
+            };
+        
+            chartInstances[canvasId] = new Chart(ctx, { 
+                type: 'line', 
+                data: { 
+                    datasets: [{ 
+                        label: 'Visibility (SM)', 
+                        data: chartData, 
+                        borderWidth: 2, 
+                        pointRadius: 3, 
+                        pointBackgroundColor: pointBackgroundColorCallback, 
+                        pointBorderColor: pointBackgroundColorCallback, 
+                        fill: true, 
+                        tension: 0.1, 
+                        segment: { 
+                            borderColor: segmentColorCallback, 
+                            backgroundColor: segmentBackgroundColorCallback
+                        } 
+                    }] 
+                }, 
+                options: { 
+                    responsive: true, 
+                    maintainAspectRatio: false, 
+                    plugins: { 
+                        legend: { display: false }, 
+                        tooltip: { mode: 'index', intersect: false }, 
+                        title: { 
+                            display: true, 
+                            text: chartData.length > 1 ? `${trend.icon} ${trend.text}` : 'Single Data Point', 
+                            color: chartData.length > 1 ? trend.color : '#9ca3af', 
+                            font: { size: 16 }, 
+                            padding: { top: 0, bottom: 10 } 
+                        } 
+                    }, 
+                    scales: { 
+                        x: { 
+                            type: 'time', 
+                            min: new Date(Date.now() - 12 * 60 * 60 * 1000).valueOf(), 
+                            max: new Date().valueOf(), 
+                            time: { unit: 'hour', tooltipFormat: 'MMM d, h:mm a', displayFormats: { hour: 'h a' } }, 
+                            ticks: { color: '#9ca3af', maxRotation: 0, autoSkip: true, maxTicksLimit: 7 }, 
+                            grid: { color: 'rgba(255, 255, 255, 0.1)' } 
+                        }, 
+                        y: { 
+                            min: 0, 
+                            max: 11, 
+                            ticks: { color: '#9ca3af', stepSize: 1 }, 
+                            grid: { color: 'rgba(255, 255, 255, 0.1)' }, 
+                            title: { display: true, text: 'Statute Miles', color: '#d1d5db' } 
+                        } 
+                    } 
+                } 
+            });
+        }
+        function hexToRgba(hex, alpha = 0.25) { if (!hex || typeof hex !== 'string') return `rgba(96, 165, 250, ${alpha})`; const h = hex.replace(/^#?([a-f\d])([a-f\d])([a-f\d])$/i, (m, r, g, b) => r + r + g + g + b + b); const result = /^#?([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(h); return result ? `rgba(${parseInt(result[1], 16)}, ${parseInt(result[2], 16)}, ${parseInt(result[3], 16)}, ${alpha})` : `rgba(0,0,0,${alpha})`; }
+        
+        async function parseCsvFromUrl(url) {
+            const response = await fetch(`${url}&_=${new Date().getTime()}`);
+            if (!response.ok) throw new Error(`Network response was not ok for URL: ${url}`);
+            const csvData = await response.text();
+            const lines = csvData.trim().replace(/\r/g, '').split('\n');
+            const headers = lines[0].split(',').map(h => h.trim().replace(/"/g, ''));
+            const parseCsvLine = (line) => {
+                const values = [];
+                let current = '';
+                let inQuotedField = false;
+                for (let i = 0; i < line.length; i++) {
+                    const char = line[i];
+                    if (char === '"') {
+                        if (inQuotedField && i + 1 < line.length && line[i + 1] === '"') {
+                            current += '"'; i++;
+                        } else {
+                            inQuotedField = !inQuotedField;
+                        }
+                    } else if (char === ',' && !inQuotedField) {
+                        values.push(current); current = '';
+                    } else {
+                        current += char;
+                    }
+                }
+                values.push(current);
+                return values;
+            };
+            return lines.slice(1).map(line => {
+                if (!line) return null;
+                const values = parseCsvLine(line);
+                if (values.length !== headers.length) return null;
+                return headers.reduce((obj, header, index) => {
+                    obj[header] = values[index] ? values[index].trim() : '';
+                    return obj;
+                }, {});
+            }).filter(row => row);
+        }
+    </script>
+</body>
+</html>
